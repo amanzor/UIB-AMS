@@ -1268,7 +1268,10 @@ async function amsPerformMerge(primaryKey, sourceKeys) {
         if (Array.isArray(src.notes) && src.notes.length) {
             target.notes = (target.notes || []).concat(src.notes);
         }
-        delete contacts[sk];
+        // Leave a removal marker, not a bare delete: the cloud merge keeps the
+        // newer record per client, so a plain delete let the duplicate come back.
+        contacts[sk] = { _deleted: true, mergedInto: primaryKey, updatedAt: new Date().toISOString(),
+                         deletedBy: amsCurrentUser || '', name: (amsClientIndex[sk] && amsClientIndex[sk].displayName) || '' };
     });
     target.updatedAt = new Date().toISOString();
     contacts[primaryKey] = target;
