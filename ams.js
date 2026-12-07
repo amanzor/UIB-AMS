@@ -6961,7 +6961,7 @@ function amsToggleClientActions(ev) {
     const open = m.style.display === 'none';
     m.style.display = open ? 'block' : 'none';
     const del = document.getElementById('amsClientActDelete');
-    if (del) del.style.display = (window.UIBAuth && UIBAuth.isExecutive && UIBAuth.isExecutive()) ? '' : 'none';
+    if (del) del.style.display = amsCanDeleteClient() ? '' : 'none';
     if (open) setTimeout(() => document.addEventListener('click', () => { m.style.display = 'none'; }, { once: true }), 0);
 }
 
@@ -7000,8 +7000,13 @@ function amsClientActionMerge() {
     if (chk) { chk.checked = true; amsMergeSelectionChanged(); }
 }
 
+// Executive Admins and the Admin login can delete a client.
+function amsCanDeleteClient() {
+    return amsIsExecutiveUser() || amsIsAdminUser() || !!(window.UIBAuth && UIBAuth.level && UIBAuth.level() === 'admin');
+}
+
 function amsClientActionDelete() {
-    if (!(window.UIBAuth && UIBAuth.isExecutive && UIBAuth.isExecutive())) { alert('Only Executive Admins can delete a client.'); return; }
+    if (!amsCanDeleteClient()) { alert('Only admins can delete a client.'); return; }
     const key = amsActiveKey; const c = amsClientIndex[key];
     if (!c) return;
     const n = c.policies.length;
