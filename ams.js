@@ -1513,9 +1513,15 @@ function amsRenderPolicies(key) {
         </tr>` : '';
 
         return `<tr style="cursor:${hasCarrierData ? 'pointer' : 'default'};" ${hasCarrierData ? `onclick="amsTxnToggle(${p.id})"` : ''}>
-            <td style="white-space:nowrap;">${dateStr}</td>
             <td>${amsAgentLink(p.agent, amsEscHtml(p.agent || '—'))}</td>
             <td>${(() => { const t = amsTxnTypeLabel(p, policies); return t ? `<span class="tag tag-blue">${amsEscHtml(t)}</span>` : '<span style="color:var(--gray-400);">—</span>'; })()}</td>
+            <td style="white-space:nowrap;">
+                <span class="policy-status" style="background:${statusBg};color:${statusColor};padding:4px 10px;border-radius:4px;font-size:11px;font-weight:600;display:inline-block;">
+                    ${amsEscHtml(p.policyStatus || status)}
+                </span>
+                ${cancelChip}${memoChip}
+            </td>
+            <td style="white-space:nowrap;">${dateStr}</td>
             <td>${amsEscHtml(p.lineOfBusiness || '—')}</td>
             <td><strong>${amsEscHtml(p.company || '—')}</strong></td>
             <td style="font-family:monospace;font-size:11.5px;">${amsEscHtml(p.policyNumber || '—')}</td>
@@ -1524,12 +1530,6 @@ function amsRenderPolicies(key) {
             <td style="white-space:nowrap;">${window.UIBTerm ? window.UIBTerm.of(p) + ' mo' : amsEscHtml(p.term ? p.term + ' mo' : '—')}</td>
             <td>${amsEscHtml(p.paymentType || p.commissionType || '—')}</td>
             <td>${amsEscHtml(p.mga || '—')}</td>
-            <td style="white-space:nowrap;">
-                <span class="policy-status" style="background:${statusBg};color:${statusColor};padding:4px 10px;border-radius:4px;font-size:11px;font-weight:600;display:inline-block;">
-                    ${amsEscHtml(p.policyStatus || status)}
-                </span>
-                ${cancelChip}${memoChip}
-            </td>
             <td style="white-space:nowrap;" onclick="event.stopPropagation()">
                 <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
                     ${txnBtnHtml}
