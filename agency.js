@@ -309,6 +309,19 @@
             };
         });
 
+        // The built-in roster (sign-in emails) counts as the roster too, so
+        // an agent is never flagged just because their profile is incomplete.
+        try {
+            var known = (window.UIBAuth && UIBAuth.KNOWN_AGENTS) || {};
+            Object.keys(known).forEach(function (em) {
+                var nm = known[em]; if (!nm) return;
+                var k = Object.keys(rows).find(function (r) { return r.toLowerCase() === nm.toLowerCase(); });
+                if (k) { if (!rows[k].email) rows[k].email = em; return; }
+                rows[nm] = { name: nm, onRoster: true, email: em, phone: '', address: '', licenses: [],
+                             policies: 0, premium: 0, last: '' };
+            });
+        } catch (e) {}
+
         var byLower = {};
         Object.keys(rows).forEach(function (k) { byLower[k.trim().toLowerCase()] = k; });
         book.forEach(function (e) {
