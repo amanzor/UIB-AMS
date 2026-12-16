@@ -998,6 +998,7 @@
                     </div>
 
                     <!-- ── Claude AI — Renewal Report Processor (admin only) ── -->
+                    <div id="amsRnwYmBar" style="background:#fff;border:1px solid var(--gray-200);border-radius:12px;padding:10px 12px;margin-bottom:14px;"></div>
                     <div id="amsRnwAiCard" style="display:none;background:linear-gradient(135deg,#fef7f0,#fde4cc);border:1.5px solid #f5c19a;border-radius:14px;padding:12px 20px;margin-bottom:16px;">
                         <div id="amsRnwAiHead" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
                             <div style="display:flex;align-items:center;gap:10px;">
@@ -4074,13 +4075,31 @@ If multiple PDFs are uploaded, output one JSON block per carrier statement.`;
             const btn  = document.getElementById('amsRnwAiToggle');
             const nb   = document.getElementById('amsRnwAiNewBtn');
             const head = document.getElementById('amsRnwAiHead');
-            if (body) body.style.display = open ? '' : 'none';
+            if (body) body.style.display = open ? 'block' : 'none';
             if (btn)  btn.textContent = open ? 'Hide' : 'Show';
             if (nb)   nb.style.display = open ? '' : 'none';
             if (head) head.style.marginBottom = open ? '12px' : '0';
         }
+        // Year buttons + Jan–Dec buttons across the top of Renewals.
+        let _amsRnwBarYear = null;
+        function amsRnwRenderYmBar(byYear) {
+            const el = document.getElementById('amsRnwYmBar'); if (!el) return;
+            const thisYear = new Date().getFullYear();
+            // Years far in the future are typos in the data (e.g. 5019) — kept out of the bar.
+            const years = Object.keys(byYear).filter(y => +y >= thisYear - 5 && +y <= thisYear + 5).sort();
+            if (_amsRnwActiveMonth) _amsRnwBarYear = _amsRnwActiveMonth.slice(0, 4);
+            if (!_amsRnwBarYear || !years.includes(_amsRnwBarYear)) _amsRnwBarYear = years.includes(String(thisYear)) ? String(thisYear) : (years[0] || String(thisYear));
+            const yb = (y) => { const on = y === _amsRnwBarYear, n = Object.values(byYear[y] || {}).reduce((a, b) => a + b, 0);
+                return `<button onclick="amsRnwBarYear('${y}')" style="padding:6px 14px;border-radius:8px;border:1px solid ${on ? 'var(--navy)' : 'var(--gray-200)'};background:${on ? 'var(--navy)' : '#fff'};color:${on ? '#fff' : 'var(--gray-700)'};font-weight:700;font-size:13px;cursor:pointer;font-family:inherit;">${y} <span style="opacity:.65;font-weight:600;">(${n})</span></button>`; };
+            const MN = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+            const mb = MN.map((m, i) => { const key = _amsRnwBarYear + '-' + String(i + 1).padStart(2, '0'); const n = (byYear[_amsRnwBarYear] || {})[key] || 0; const on = _amsRnwActiveMonth === key;
+                return `<button ${n ? `onclick="amsRnwToggleMonth('${key}')"` : 'disabled'} style="flex:1;min-width:58px;padding:6px 4px;border-radius:8px;border:1px solid ${on ? 'var(--blue)' : 'var(--gray-200)'};background:${on ? 'var(--blue)' : n ? '#fff' : 'var(--gray-50,#f8fafc)'};color:${on ? '#fff' : n ? 'var(--gray-700)' : 'var(--gray-300,#cbd5e1)'};font-size:12.5px;font-weight:${on ? 700 : 600};cursor:${n ? 'pointer' : 'default'};font-family:inherit;">${m}<div style="font-size:10.5px;opacity:.75;font-weight:600;">${n || '–'}</div></button>`; }).join('');
+            el.innerHTML = `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px;"><span style="font-size:12px;font-weight:700;color:var(--gray-500);margin-right:4px;">Year</span>${years.map(yb).join('')}${_amsRnwActiveMonth ? `<button onclick="amsRnwToggleMonth('${_amsRnwActiveMonth}')" style="margin-left:auto;padding:5px 12px;border-radius:8px;border:1px solid var(--gray-200);background:#fff;color:var(--gray-600);font-size:12px;cursor:pointer;font-family:inherit;">✕ Clear month</button>` : ''}</div><div style="display:flex;gap:5px;flex-wrap:wrap;">${mb}</div>`;
+        }
+        function amsRnwBarYear(y) { _amsRnwBarYear = y; if (_amsRnwActiveMonth && _amsRnwActiveMonth.slice(0, 4) !== y) _amsRnwActiveMonth = ''; amsRenewalsRender(); }
         function amsRnwAiToggle() {
-            const open = document.getElementById('amsRnwAiBody')?.style.display === 'none';
+            // Follow the button's own label so the two can never disagree.
+            const open = (document.getElementById('amsRnwAiToggle')?.textContent || '').trim() !== 'Hide';
             try { localStorage.setItem('amsRnwAiOpen', open ? '1' : '0'); } catch (e) {}
             amsRnwAiApply(open);
         }
@@ -4384,6 +4403,13 @@ If multiple PDFs are uploaded, output one JSON block per carrier statement.`;
                     return `<div style="margin-bottom:6px;">${header}
                         <div style="display:flex;flex-direction:column;gap:4px;margin-top:4px;">${months}</div></div>`;
                 }).join('') || `<div style="padding:12px;color:var(--gray-400);font-size:12.5px;font-style:italic;">No ${_amsRnwRenewed ? 'renewal transactions' : _amsRnwPast ? 'past renewals' : 'upcoming renewals'} match these filters.</div>`;
+            }
+
+            amsRnwRenderYmBar(byYearAll());
+            function byYearAll() {
+                const out = {};
+                upcoming.forEach(p => { const k = rnwKey(p) || ''; if (!/^\d{4}-\d{2}$/.test(k)) return; const y = k.slice(0, 4); const m = out[y] || (out[y] = {}); m[k] = (m[k] || 0) + 1; });
+                return out;
             }
 
             const monthLabel = _amsRnwActiveMonth
