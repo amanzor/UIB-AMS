@@ -61,6 +61,7 @@ For a business: put the business in companyName and the owner/contact person in 
           <div style="background:linear-gradient(135deg,#0f172a,#334155);color:#fff;padding:12px 14px;display:flex;align-items:center;gap:8px;">
             <div style="flex:1;"><div style="font-weight:800;font-size:15px;">🤖 Max AI</div>
               <div id="maxAiSub" style="font-size:11px;opacity:.8;"></div></div>
+            <button type="button" onclick="MaxAI.teach()" title="Teach Max your agency's CSR procedures (admins)" style="background:rgba(255,255,255,.15);border:none;color:#fff;border-radius:8px;padding:5px 8px;cursor:pointer;">📘 Teach</button>
             <button type="button" onclick="MaxAI.settings()" title="Settings" style="background:rgba(255,255,255,.15);border:none;color:#fff;border-radius:8px;padding:5px 8px;cursor:pointer;">⚙</button>
           </div>
           <div id="maxAiMsgs" style="flex:1;overflow-y:auto;padding:12px;background:#f8fafc;display:flex;flex-direction:column;gap:10px;font-size:13px;"></div>
@@ -80,7 +81,7 @@ For a business: put the business in companyName and the owner/contact person in 
         });
         p.addEventListener('dragover', e => { e.preventDefault(); e.stopPropagation(); });
         p.addEventListener('drop', e => { e.preventDefault(); e.stopPropagation(); addFiles(e.dataTransfer.files); });
-        say('assistant', 'Hi! Drop a **screenshot or PDF** here (or paste a screenshot with Ctrl+V). I\'ll read it and show you what I\'d update — nothing is saved until you press **Apply**.');
+        say('assistant', 'Hi! I\'m your CSR assistant for this client. Drop a **screenshot or PDF** (dec page, renewal offer, cancellation notice) or just tell me what to do — e.g. **"renew the Progressive auto, same policy #, new premium $1,240"**, **"cancel the home policy effective 12/31, insured request"** or **"update her phone to 305-555-1234"**. I open the normal form pre-filled; nothing is saved until you press **Save / Apply**.');
         refreshSub();
     }
     function refreshSub() {
@@ -206,9 +207,12 @@ For a business: put the business in companyName and the owner/contact person in 
                 if (!obj) { say('assistant', "I couldn't read structured information from that document. Try a clearer screenshot."); return; }
                 review(obj);
             } else {
-                const ctx = activeClientName() ? `The user is looking at the AMS client "${activeClientName()}".` : '';
-                const out = await ask('You are Max, a helpful assistant inside an insurance agency management system. Be brief. ' + ctx, text, [], false);
-                wait.remove(); say('assistant', out || '(no answer)');
+                if (cfg().engine === 'claude') { const out = await csrChat(text); wait.remove(); showCsrReply(out); }
+                else {
+                    const ctx = activeClientName() ? `The user is looking at the AMS client "${activeClientName()}".` : '';
+                    const out = await ask('You are Max, a helpful assistant inside an insurance agency management system. Be brief. ' + ctx, text, [], false);
+                    wait.remove(); say('assistant', out || '(no answer)');
+                }
             }
         } catch (e) { wait.remove(); say('assistant', '❌ ' + (e.message || e)); }
         finally { busy = false; sendBtn.disabled = false; refreshSub(); }
@@ -288,6 +292,128 @@ For a business: put the business in companyName and the owner/contact person in 
         try { amsBuildClientIndex(); amsLoadClientDetail(key); } catch (e) {}
     }
 
+    // ── CSR mode: chat with knowledge of the open client, propose actions ──
+    // Max never changes anything by itself: each proposed action opens the
+    // AMS's own Renew / Cancel form pre-filled (you review and press Save),
+    // and client-detail updates go through the same Apply review card.
+    const CSR_PLAYBOOK = `You are Max, a senior personal & commercial lines insurance CSR at Universal Insurance Brokers (UIB), a Florida independent agency. You work inside the agency's AMS on ONE open client.
+How you work:
+- Be accurate and brief. Use only the client data given (contact + policies list). Never invent policy numbers, premiums, carriers or dates. If something needed is missing, ask for it (e.g. "What's the renewal premium on the carrier's offer?").
+- Florida/independent-agency practice: renewals usually keep the same policy number unless the carrier issues a new one; a rewrite (Renew A-B) moves the client to a new carrier/policy; cancellations need an effective date and reason; non-pay cancellations follow the carrier's notice; always note what the insured was told.
+- When the user asks you to DO something, include ONE fenced json block at the very end:
+\`\`\`json
+{"actions":[
+ {"type":"renew","policyIndex":0,"keepPolicyNumber":true,"newPolicyNumber":"","premium":0,"effectiveDate":"YYYY-MM-DD","termMonths":6,"memo":""},
+ {"type":"rewrite","policyIndex":0},
+ {"type":"cancel","policyIndex":0,"date":"YYYY-MM-DD","reason":"Insured Request|Non-Payment|Replacement Coverage|Sold Vehicle / Property|Rewritten with Another Carrier|Carrier / Underwriting|Other","note":""},
+ {"type":"update","fields":{"phone1":"","email":"","address":"","city":"","state":"","zip":""}}
+]}
+\`\`\`
+- policyIndex is the "i" of the policy in the list. Only include fields you know; omit the rest. Renewal effective date defaults to the policy's current expiration date.
+- Outside the json, explain in 1–3 sentences what will happen and anything the CSR must still do (e.g. get signed cancellation request, verify payment).`;
+    let csrHistory = [], csrKnowledge = null;
+    function loadCsrKnowledge() {
+        if (csrKnowledge !== null) return Promise.resolve(csrKnowledge);
+        return fetch(AMS_SB_URL + '/rest/v1/app_store?select=value&key=eq.maxAiCsrKnowledge', { headers: AMS_SB_HEADERS })
+            .then(r => r.ok ? r.json() : []).then(rows => (csrKnowledge = (rows[0] && rows[0].value && rows[0].value.text) || ''))
+            .catch(() => (csrKnowledge = ''));
+    }
+    function clientSnapshot() {
+        const key = activeKey(); const client = key && amsClientIndex[key]; if (!client) return null;
+        const cur = (amsGetClientData()[key]) || {};
+        const contact = {}; FIELDS.forEach(([k]) => { if (cur[k]) contact[k] = cur[k]; });
+        const policies = (client.policies || []).map((p, i) => ({ i, policyNumber: p.policyNumber || '', carrier: p.company || '', line: p.lineOfBusiness || p.policyType || '',
+            type: p.policyType || '', status: p.policyStatus || '', effective: p.effectiveDate || p.effDate || '', expiration: p.expirationDate || '', premium: p.totalPremium || 0, agent: p.agent || '' }));
+        return { client: client.displayName, contact, policies, today: new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) };
+    }
+    async function csrChat(text) {
+        const snap = clientSnapshot();
+        const kb = await loadCsrKnowledge();
+        const sys = [{ type: 'text', text: CSR_PLAYBOOK + (kb ? '\n\nAGENCY PROCEDURES (follow these):\n' + kb : ''), cache_control: { type: 'ephemeral' } },
+            { type: 'text', text: snap ? 'OPEN CLIENT (JSON):\n' + JSON.stringify(snap) : 'No client is open. Ask the user to open a client for actions.' }];
+        csrHistory.push({ role: 'user', content: text });
+        const reply = await aiCallAPI(sys, csrHistory.slice(-8), 3000);
+        const out = (reply && (reply.text || reply)) || '';
+        csrHistory.push({ role: 'assistant', content: String(out) });
+        return String(out);
+    }
+    let lastActions = [];
+    function showCsrReply(out) {
+        const m = out.match(/```json\s*([\s\S]*?)```/);
+        let acts = [];
+        if (m) { try { acts = (JSON.parse(m[1]).actions || []).filter(a => a && a.type); } catch (e) {} }
+        const textPart = out.replace(/```json[\s\S]*?```/, '').trim();
+        say('assistant', textPart || (acts.length ? 'Here is what I would do:' : '(no answer)'));
+        if (!acts.length) return;
+        lastActions = acts;
+        const client = amsClientIndex[activeKey()] || { policies: [] };
+        const label = a => {
+            const p = client.policies[a.policyIndex] || {};
+            const pol = esc((p.company || '') + ' ' + (p.policyNumber || ''));
+            if (a.type === 'renew') return `🔄 Renew ${pol}` + (a.keepPolicyNumber ? ' (same #)' : a.newPolicyNumber ? ' → #' + esc(a.newPolicyNumber) : '') + (a.premium ? ' · $' + esc(a.premium) : '');
+            if (a.type === 'rewrite') return `🔁 Rewrite (Renew A-B) ${pol}`;
+            if (a.type === 'cancel') return `⛔ Cancel ${pol}` + (a.date ? ' eff ' + esc(a.date) : '') + (a.reason ? ' · ' + esc(a.reason) : '');
+            if (a.type === 'update') return `✏️ Update client details (${Object.keys(a.fields || {}).length} field(s))`;
+            return esc(a.type);
+        };
+        say('assistant', 'Review each step — it opens the normal form pre-filled; nothing saves until you press Save there:<div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">' +
+            acts.map((a, i) => `<button type="button" onclick="MaxAI.runAction(${i})" style="text-align:left;background:#fff;border:1.5px solid #0f172a;border-radius:8px;padding:7px 10px;font-weight:600;cursor:pointer;">${label(a)}</button>`).join('') + '</div>', true);
+    }
+    function runAction(i) {
+        const a = lastActions[i], key = activeKey(); if (!a || !key) return;
+        const setv = (id, v) => { const el = document.getElementById(id); if (el && v != null && v !== '') { el.value = v; el.dispatchEvent(new Event('input')); el.dispatchEvent(new Event('change')); } };
+        if (a.type === 'update') { review({ contact: a.fields || {}, policies: [], summary: 'Client details from our conversation.' }); return; }
+        const idx = +a.policyIndex;
+        if (!(amsClientIndex[key] && amsClientIndex[key].policies[idx])) { say('assistant', 'I could not find that policy on this client.'); return; }
+        if (a.type === 'renew') {
+            amsPolicyRenew(key, idx);
+            setTimeout(() => {
+                const k = document.getElementById('amsRnwRenewKeepNum');
+                if (a.keepPolicyNumber && k) { k.checked = true; if (typeof amsRnwRenewKeepNum === 'function') amsRnwRenewKeepNum(true); }
+                else setv('amsRnwRenewPolicyNum', a.newPolicyNumber);
+                setv('amsRnwRenewPremium', a.premium || '');
+                setv('amsRnwRenewEff', a.effectiveDate);
+                if (a.termMonths) setv('amsRnwRenewTerm', String(a.termMonths));
+                setv('amsRnwRenewMemo', a.memo);
+                try { amsRnwRenewSyncExp(); amsRnwRenewPremiumChange(); } catch (e) {}
+            }, 60);
+        } else if (a.type === 'rewrite') {
+            amsPolicyRenewAB(key, idx);
+        } else if (a.type === 'cancel') {
+            amsPolicyCancel(key, idx);
+            setTimeout(() => {
+                setv('amsRnwCancelDate', a.date);
+                const r = document.getElementById('amsRnwCancelReason');
+                if (r && a.reason) { const opt = [...r.options].find(o => o.value.toLowerCase() === String(a.reason).toLowerCase()); r.value = opt ? opt.value : 'Other'; r.dispatchEvent(new Event('change')); if (!opt) setv('amsRnwCancelOther', a.reason); }
+                setv('amsRnwCancelNote', a.note);
+            }, 60);
+        }
+    }
+    // Admins teach Max the agency's own procedures (saved for everyone).
+    function teach() {
+        const isAdmin = window.UIBAuth && UIBAuth.isAdmin && UIBAuth.isAdmin();
+        if (!isAdmin) { say('assistant', 'Only admins can change what Max knows.'); return; }
+        loadCsrKnowledge().then(kb => {
+            let o = document.getElementById('maxAiTeach'); if (o) o.remove();
+            o = document.createElement('div'); o.id = 'maxAiTeach';
+            o.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.5);z-index:10060;display:flex;align-items:center;justify-content:center;padding:16px;';
+            o.innerHTML = `<div style="background:#fff;border-radius:14px;width:min(760px,100%);max-height:90vh;display:flex;flex-direction:column;overflow:hidden;">
+              <div style="background:linear-gradient(135deg,#0f172a,#334155);color:#fff;padding:12px 14px;font-weight:800;">📘 Teach Max — agency CSR procedures</div>
+              <div style="padding:12px 14px;font-size:12.5px;color:#475569;">Paste your own procedures, scripts and carrier rules. Max follows them for every client. Example topics: renewal steps, when the policy # changes, cancellation rules per carrier, non-pay process, what to note on every call, required documents, fees, payment options.</div>
+              <textarea id="maxAiTeachText" style="margin:0 14px;min-height:340px;border:1.5px solid #cbd5e1;border-radius:10px;padding:10px;font:13px/1.5 inherit;">${esc(kb)}</textarea>
+              <div style="display:flex;gap:8px;justify-content:flex-end;padding:12px 14px;"><button type="button" onclick="document.getElementById('maxAiTeach').remove()" style="border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:8px 14px;cursor:pointer;">Cancel</button>
+              <button type="button" onclick="MaxAI.saveTeach()" style="border:none;background:#0f172a;color:#fff;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer;">Save</button></div></div>`;
+            document.body.appendChild(o);
+        });
+    }
+    function saveTeach() {
+        const t = document.getElementById('maxAiTeachText').value;
+        fetch(AMS_SB_URL + '/rest/v1/app_store', { method: 'POST', headers: Object.assign({}, AMS_SB_HEADERS, { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' }),
+            body: JSON.stringify([{ key: 'maxAiCsrKnowledge', value: { text: t, updatedAt: new Date().toISOString() }, updated_at: new Date().toISOString() }]) })
+            .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); csrKnowledge = t; document.getElementById('maxAiTeach').remove(); say('assistant', '📘 Saved — I\'ll follow these procedures from now on.'); })
+            .catch(e => alert('Could not save: ' + e.message));
+    }
+
     function settings() {
         const c = cfg();
         const eng = prompt('Which AI should Max use?\n\n1 = Claude (works for everyone, anywhere)\n2 = Qwen on Ollama (only on computers running Ollama)', c.engine === 'ollama' ? '2' : '1');
@@ -304,7 +430,7 @@ For a business: put the business in companyName and the owner/contact person in 
         }).catch(() => say('assistant', `Can't reach Ollama at ${cfg().url}. Check it's running and OLLAMA_ORIGINS includes ${location.origin}.`));
     }
 
-    window.MaxAI = { toggle, mount, send, apply, settings, clearFiles, addFiles };
+    window.MaxAI = { toggle, mount, send, apply, settings, clearFiles, addFiles, runAction, teach, saveTeach };
     function boot() { setInterval(refreshSub, 3000); }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

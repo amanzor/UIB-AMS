@@ -2325,7 +2325,8 @@
                     <input type="text" id="amsRnwRenewPriorPremium" disabled style="background:var(--gray-100);">
                 </div>
                 <div class="info-field">
-                    <label>New Policy #</label>
+                    <label style="display:flex;justify-content:space-between;align-items:center;gap:8px;">New Policy #
+                        <span style="font-weight:600;font-size:11.5px;text-transform:none;letter-spacing:0;display:inline-flex;align-items:center;gap:4px;cursor:pointer;" onclick="event.stopPropagation()"><input type="checkbox" id="amsRnwRenewKeepNum" onchange="amsRnwRenewKeepNum(this.checked)" style="width:auto;margin:0;"> Keep same #</span></label>
                     <input type="text" id="amsRnwRenewPolicyNum" placeholder="Leave blank if not issued yet">
                 </div>
                 <div class="info-field">
@@ -4689,6 +4690,7 @@ If multiple PDFs are uploaded, output one JSON block per carrier statement.`;
             // Blank, not the old number: a renewal usually gets a new one, and
             // a pre-filled box is the one nobody edits.
             set('amsRnwRenewPolicyNum', '');
+            { const k = document.getElementById('amsRnwRenewKeepNum'); if (k) k.checked = false; amsRnwRenewKeepNum(false); }
             set('amsRnwRenewPremium',   parseFloat(src.totalPremium) || '');
             set('amsRnwRenewEff',       src.expirationDate);
             const termEl = document.getElementById('amsRnwRenewTerm');
@@ -4697,6 +4699,16 @@ If multiple PDFs are uploaded, output one JSON block per carrier statement.`;
             amsRnwRenewSyncExp();
             amsRnwRenewPremiumChange();
             document.getElementById('amsRnwRenewModal')?.classList.add('open');
+        }
+
+        // "Keep same #": the renewal keeps the prior policy number (locked), else type a new one.
+        function amsRnwRenewKeepNum(on) {
+            const inp = document.getElementById('amsRnwRenewPolicyNum'); if (!inp) return;
+            const prior = (_amsRnwCtx && _amsRnwCtx.entry && _amsRnwCtx.entry.policyNumber) || '';
+            inp.value = on ? prior : (inp.dataset.kept === '1' ? '' : inp.value);
+            inp.dataset.kept = on ? '1' : '';
+            inp.readOnly = !!on; inp.style.background = on ? 'var(--gray-100)' : '';
+            inp.placeholder = on ? '' : 'New number, or leave blank if not issued yet';
         }
 
         function amsRnwCloseRenew() {
@@ -9039,7 +9051,7 @@ IMPORTANT:
     </script>
 <script src="https://cdn.jsdelivr.net/npm/motion@12/dist/motion.js"></script>
 <script src="uib-motion.js?v=20261002a"></script>
-<script src="max-ai.js?v=20261113b"></script>
+<script src="max-ai.js?v=20261218a"></script>
 <script src="uib-comm-match.js?v=20261217a"></script>
 <script src="uib-drop.js?v=20261104a"></script>
 </body>
