@@ -5493,6 +5493,7 @@ If multiple PDFs are uploaded, output one JSON block per carrier statement.`;
                 notes:         `Rewrite generated from the AMS — ${src.company || 'prior carrier'} → ${carrier}. Pending completion.${memo ? ` ${memo}` : ''}`
             });
             entry.rewrittenFromCarrier = src.company || '';
+            { const who = _amsRnwWho(); if (who && who !== src.agent) entry.reportedBy = who; }   // credit stays with src.agent
             if (memo) entry.memos = [{ at: new Date().toISOString(), by: _amsRnwWho(), text: memo }];
 
             // Leave the trail on the expiring policy too, so its row shows why it
