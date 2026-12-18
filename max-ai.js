@@ -304,12 +304,14 @@ How you work:
 \`\`\`json
 {"actions":[
  {"type":"renew","policyIndex":0,"keepPolicyNumber":true,"newPolicyNumber":"","premium":0,"effectiveDate":"YYYY-MM-DD","termMonths":6,"memo":""},
- {"type":"rewrite","policyIndex":0},
+ {"type":"rewrite","policyIndex":0,"newCarrier":"","newPolicyNumber":"","premium":0,"effectiveDate":"YYYY-MM-DD","termMonths":6,"memo":""},
  {"type":"cancel","policyIndex":0,"date":"YYYY-MM-DD","reason":"Insured Request|Non-Payment|Replacement Coverage|Sold Vehicle / Property|Rewritten with Another Carrier|Carrier / Underwriting|Other","note":""},
  {"type":"update","fields":{"phone1":"","email":"","address":"","city":"","state":"","zip":""}}
 ]}
 \`\`\`
 - policyIndex is the "i" of the policy in the list. Only include fields you know; omit the rest. Renewal effective date defaults to the policy's current expiration date.
+- A rewrite (Renew A-B) moves the client to a new carrier: ALWAYS ask for the new carrier's premium if you don't have it (it is almost never the old premium). The old policy gets cancelled as "Rewritten with Another Carrier" effective the new start date — the form asks for confirmation.
+- Before proposing a new policy, check the policies list for the same carrier + policy number (that would be a duplicate) and say so.
 - Outside the json, explain in 1–3 sentences what will happen and anything the CSR must still do (e.g. get signed cancellation request, verify payment).`;
     let csrHistory = [], csrKnowledge = null;
     function loadCsrKnowledge() {
@@ -379,6 +381,13 @@ How you work:
             }, 60);
         } else if (a.type === 'rewrite') {
             amsPolicyRenewAB(key, idx);
+            setTimeout(() => {
+                const to = document.getElementById('amsRnwAbTo');
+                if (to && a.newCarrier) { const o = [...to.options].find(x => x.value.toLowerCase() === String(a.newCarrier).toLowerCase()); if (o) to.value = o.value; else { to.value = '__other'; setv('amsRnwAbToOther', a.newCarrier); } to.dispatchEvent(new Event('change')); }
+                setv('amsRnwAbPolicyNum', a.newPolicyNumber); setv('amsRnwAbPremium', a.premium || ''); setv('amsRnwAbEff', a.effectiveDate);
+                if (a.termMonths) setv('amsRnwAbTerm', String(a.termMonths));
+                setv('amsRnwAbMemo', a.memo); try { amsRnwAbSyncExp(); } catch (e) {}
+            }, 60);
         } else if (a.type === 'cancel') {
             amsPolicyCancel(key, idx);
             setTimeout(() => {

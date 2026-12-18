@@ -5458,6 +5458,16 @@ If multiple PDFs are uploaded, output one JSON block per carrier statement.`;
             if (carrier.trim().toUpperCase() === (src.company || '').trim().toUpperCase() &&
                 !confirm('The new carrier is the same as the current one. File it as a rewrite anyway?')) return;
 
+            // The new carrier almost never charges the old premium — make the agent confirm it.
+            const priorPrem = parseFloat(src.totalPremium) || 0;
+            if (!premium || (priorPrem && Math.abs(premium - priorPrem) < 0.005)) {
+                const ans = prompt(`What is the NEW premium with ${carrier}?\n\n(The box still shows the old ${src.company || 'carrier'} premium ${_rptFmt$(priorPrem)}. Type the new amount, or leave it to keep the same.)`, premium ? String(premium) : '');
+                if (ans === null) return;
+                const v = parseFloat(String(ans).replace(/[$,]/g, ''));
+                if (!v || v <= 0) { alert('Enter the new premium for this rewrite.'); return; }
+                document.getElementById('amsRnwAbPremium').value = v;
+                return amsRnwSubmitAB();
+            }
             const existing = _amsRnwFindRewrite(list, src, eff);
             const btn      = document.getElementById('amsRnwAbSubmitBtn');
             if (existing) {
@@ -5492,6 +5502,20 @@ If multiple PDFs are uploaded, output one JSON block per carrier statement.`;
                 at: new Date().toISOString(), by: _amsRnwWho(),
                 text: `Rewritten to ${carrier} effective ${eff}${memo ? ` — ${memo}` : ''}`
             }];
+            // A rewritten policy is replaced by the new carrier: cancel the old one
+            // (scheduled when the new term starts later) so it is never counted twice.
+            const cancelOld = !/^(cancel|pending cancel)/i.test(src.policyStatus || '') &&
+                confirm(`Cancel the old ${src.company || ''} policy ${src.policyNumber || ''} effective ${eff}?\n\nRecommended — the client is moving to ${carrier}, so the old policy should not stay active.`);
+            if (cancelOld) {
+                const pendingCx = eff > _amsRnwToday();
+                src.cancellationDate = eff;
+                src.cancelReason     = 'Rewritten with Another Carrier';
+                src.cancelNotes      = `Rewritten to ${carrier}${polNum ? ' #' + polNum : ''}`;
+                src.policyStatus     = pendingCx ? 'Pending Cancellation' : 'Cancelled';
+                src.memos = [..._amsRnwMemos(src), { at: new Date().toISOString(), by: _amsRnwWho(),
+                    text: `${pendingCx ? 'Cancellation scheduled' : 'Policy cancelled'} effective ${eff} — Rewritten with Another Carrier (${carrier})` }];
+                entry.rewrittenFromId = src.id;
+            }
             src.updatedAt = Date.now();
             list.push(entry);
             amsSave('binderData', list);
@@ -9094,7 +9118,7 @@ IMPORTANT:
     </script>
 <script src="https://cdn.jsdelivr.net/npm/motion@12/dist/motion.js"></script>
 <script src="uib-motion.js?v=20261002a"></script>
-<script src="max-ai.js?v=20261218a"></script>
+<script src="max-ai.js?v=20261218b"></script>
 <script src="uib-comm-match.js?v=20261217a"></script>
 <script src="uib-drop.js?v=20261104a"></script>
 </body>
