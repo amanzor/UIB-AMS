@@ -1004,6 +1004,7 @@
                             <button type="button" id="amsRnwSec_ym_btn" style="padding:5px 12px;border:1px solid var(--gray-200);border-radius:7px;background:#fff;font-family:inherit;font-size:12px;font-weight:700;cursor:pointer;">Hide</button>
                         </div>
                         <div id="amsRnwYmBar"></div>
+                        <div style="margin-top:8px;text-align:right;"><button type="button" onclick="amsRnwReportOpen()" style="padding:6px 14px;border:none;border-radius:8px;background:var(--navy,#0f172a);color:#fff;font-weight:700;font-size:12.5px;cursor:pointer;font-family:inherit;">📊 Renewal Report</button></div>
                     </div>
                     <div id="amsRnwAiCard" style="display:none;background:linear-gradient(135deg,#fef7f0,#fde4cc);border:1.5px solid #f5c19a;border-radius:14px;padding:12px 20px;margin-bottom:16px;">
                         <div id="amsRnwAiHead" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
@@ -4265,24 +4266,85 @@ If multiple PDFs are uploaded, output one JSON block per carrier statement.`;
         // the book itself: a renewal carries renewalSourceId / renewalOfPolicy
         // pointing at the policy it replaced.
         function _amsRnwOutcome(p, binder) {
-            if (p.cancellationDate || /^cancel/i.test(p.policyStatus || '')) {
-                const when = p.cancellationDate ? 'cancelled ' + p.cancellationDate : 'cancelled';
-                return { label: 'Cancelled', bg: '#fee2e2', fg: '#b91c1c',
-                         note: [when, p.cancelReason].filter(Boolean).join(' · ') };
-            }
             const next = binder.find(q => q !== p && (
                 (p.id != null && q.renewalSourceId != null && String(q.renewalSourceId) === String(p.id)) ||
+                (p.id != null && q.rewrittenFromId != null && String(q.rewrittenFromId) === String(p.id)) ||
                 (p.policyNumber && q.renewalOfPolicy && q.renewalOfPolicy === p.policyNumber)
             ));
+            const lastMemoBy = x => { const m = Array.isArray(x && x.memos) ? x.memos : []; return m.length ? m[m.length - 1].by || '' : ''; };
             if (next) {
-                const rewrite = String(next.policyType || '').toLowerCase().indexOf('a-b') !== -1;
-                return { label: rewrite ? 'Rewritten' : 'Renewed', bg: '#d1fae5', fg: '#047857',
+                const t = String(next.policyType || '').trim().toLowerCase();
+                const label = /a-?b/.test(t) ? 'Renew A-B' : /^rewrite/.test(t) ? 'Rewrite' : 'Renewed';
+                return { label, next, bg: label === 'Renewed' ? '#d1fae5' : '#dbeafe', fg: label === 'Renewed' ? '#047857' : '#1d4ed8',
+                         workedBy: next.processedBy || next.reportedBy || lastMemoBy(next) || next.agent || '',
                          note: [next.company, next.effectiveDate ? 'eff ' + next.effectiveDate : '']
                                    .filter(Boolean).join(' · ') };
             }
+            if (p.cancellationDate || /^cancel/i.test(p.policyStatus || '')) {
+                const when = p.cancellationDate ? 'cancelled ' + p.cancellationDate : 'cancelled';
+                return { label: 'Cancelled', bg: '#fee2e2', fg: '#b91c1c', workedBy: lastMemoBy(p),
+                         note: [when, p.cancelReason].filter(Boolean).join(' · ') };
+            }
             // Expired and nobody acted on it: the renewal was not worked.
-            return { label: 'Expired', bg: '#fef3c7', fg: '#b45309',
+            return { label: 'Expired', bg: '#fef3c7', fg: '#b45309', workedBy: '',
                      note: 'not renewed · expired ' + (p.expirationDate || '') };
+        }
+
+        // ── Renewal Report: every policy expiring in a range and what became of it ──
+        function amsRnwReportOpen() {
+            let m = document.getElementById('amsRnwReportModal');
+            if (!m) {
+                m = document.createElement('div'); m.id = 'amsRnwReportModal';
+                m.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.5);z-index:10050;display:flex;align-items:center;justify-content:center;padding:16px;';
+                document.body.appendChild(m);
+            }
+            const ym = (_amsRnwActiveMonth || new Date().toISOString().slice(0, 7));
+            m.innerHTML = `<div style="background:#fff;border-radius:14px;width:min(1300px,100%);max-height:92vh;display:flex;flex-direction:column;overflow:hidden;">
+              <div style="background:var(--navy,#0f172a);color:#fff;padding:12px 16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <b style="flex:1;">📊 Renewal Report</b>
+                <label style="font-size:12px;">From <input type="month" id="amsRrFrom" value="${ym}" style="border-radius:6px;border:none;padding:4px 6px;"></label>
+                <label style="font-size:12px;">To <input type="month" id="amsRrTo" value="${ym}" style="border-radius:6px;border:none;padding:4px 6px;"></label>
+                <select id="amsRrAgent" style="border-radius:6px;border:none;padding:5px 6px;font-size:12px;"><option value="">All agents</option></select>
+                <button type="button" onclick="amsRnwReportRun()" style="background:#fff;color:#0f172a;border:none;border-radius:7px;padding:6px 12px;font-weight:700;cursor:pointer;">Run</button>
+                <button type="button" onclick="amsRnwReportCsv()" style="background:#16a34a;color:#fff;border:none;border-radius:7px;padding:6px 12px;font-weight:700;cursor:pointer;">⬇ CSV</button>
+                <button type="button" onclick="document.getElementById('amsRnwReportModal').remove()" style="background:rgba(255,255,255,.15);color:#fff;border:none;border-radius:7px;padding:6px 10px;cursor:pointer;">✕</button>
+              </div>
+              <div id="amsRrSummary" style="padding:10px 16px;display:flex;gap:8px;flex-wrap:wrap;font-size:12.5px;"></div>
+              <div id="amsRrBody" style="overflow:auto;padding:0 16px 16px;"></div></div>`;
+            const agents = [...new Set(_rptBinder().map(p => p.agent).filter(Boolean))].sort();
+            document.getElementById('amsRrAgent').innerHTML += agents.map(a => `<option>${_rptEsc(a)}</option>`).join('');
+            amsRnwReportRun();
+        }
+        let _amsRrRows = [];
+        function amsRnwReportRun() {
+            const from = document.getElementById('amsRrFrom').value, to = document.getElementById('amsRrTo').value || from;
+            const agent = document.getElementById('amsRrAgent').value;
+            const binder = _rptBinder();
+            const today = _amsRnwToday();
+            _amsRrRows = binder.filter(p => p.expirationDate && p.expirationDate.slice(0, 7) >= from && p.expirationDate.slice(0, 7) <= to && (!agent || p.agent === agent))
+                .map(p => {
+                    const o = _amsRnwOutcome(p, binder), n = o.next || {};
+                    const label = o.label === 'Expired' && p.expirationDate >= today ? 'Open (not yet expired)' : o.label;
+                    const prior = parseFloat(p.totalPremium) || 0, np = parseFloat(n.totalPremium) || 0;
+                    return { client: p.customerName || '', policy: p.policyNumber || '', carrier: p.company || '', lob: p.lineOfBusiness || '', exp: p.expirationDate || '',
+                        premium: prior, agent: p.agent || '', outcome: label, newCarrier: n.company || '', newPolicy: n.policyNumber || '', newPremium: np || '',
+                        change: np && prior ? np - prior : '', workedBy: o.workedBy || '', date: n.effectiveDate || p.cancellationDate || '', notes: o.note || '' };
+                }).sort((a, b) => a.exp.localeCompare(b.exp));
+            const cnt = {}; _amsRrRows.forEach(r => cnt[r.outcome] = (cnt[r.outcome] || 0) + 1);
+            const col = { 'Renewed': '#047857', 'Renew A-B': '#1d4ed8', 'Rewrite': '#7c3aed', 'Cancelled': '#b91c1c', 'Expired': '#b45309' };
+            document.getElementById('amsRrSummary').innerHTML = `<span style="font-weight:700;">${_amsRrRows.length} policies</span>` +
+                Object.keys(cnt).map(k => `<span style="border:1px solid #e2e8f0;border-radius:999px;padding:3px 10px;color:${col[k] || '#334155'};font-weight:700;">${_rptEsc(k)}: ${cnt[k]}</span>`).join('');
+            const $ = v => v === '' || v == null ? '' : (v < 0 ? '-$' : '$') + Math.abs(+v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            document.getElementById('amsRrBody').innerHTML = _amsRrRows.length ? `<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="position:sticky;top:0;background:#f1f5f9;">` +
+                ['Client', 'Policy #', 'Carrier', 'LOB', 'Expiration', 'Premium', 'Original agent', 'Outcome', 'Worked by', 'New carrier', 'New policy #', 'New premium', 'Change', 'Date', 'Notes'].map(h => `<th style="text-align:left;padding:7px 8px;white-space:nowrap;">${h}</th>`).join('') + `</tr></thead><tbody>` +
+                _amsRrRows.map(r => `<tr style="border-bottom:1px solid #e2e8f0;"><td style="padding:6px 8px;font-weight:600;">${_rptEsc(r.client)}</td><td style="padding:6px 8px;">${_rptEsc(r.policy)}</td><td style="padding:6px 8px;">${_rptEsc(r.carrier)}</td><td style="padding:6px 8px;">${_rptEsc(r.lob)}</td><td style="padding:6px 8px;white-space:nowrap;">${r.exp}</td><td style="padding:6px 8px;">${$(r.premium)}</td><td style="padding:6px 8px;">${_rptEsc(r.agent)}</td>` +
+                    `<td style="padding:6px 8px;font-weight:700;color:${col[r.outcome] || '#334155'};white-space:nowrap;">${_rptEsc(r.outcome)}</td><td style="padding:6px 8px;">${_rptEsc(r.workedBy)}</td><td style="padding:6px 8px;">${_rptEsc(r.newCarrier)}</td><td style="padding:6px 8px;">${_rptEsc(r.newPolicy)}</td><td style="padding:6px 8px;">${$(r.newPremium)}</td><td style="padding:6px 8px;color:${r.change > 0 ? '#b91c1c' : '#047857'};">${$(r.change)}</td><td style="padding:6px 8px;white-space:nowrap;">${r.date}</td><td style="padding:6px 8px;color:#64748b;">${_rptEsc(r.notes)}</td></tr>`).join('') + '</tbody></table>'
+                : '<p style="color:#64748b;">No policies expire in this range.</p>';
+        }
+        function amsRnwReportCsv() {
+            _rptExportCSV(['Client', 'Policy #', 'Carrier', 'LOB', 'Expiration', 'Premium', 'Original agent', 'Outcome', 'Worked by', 'New carrier', 'New policy #', 'New premium', 'Premium change', 'Date', 'Notes'],
+                _amsRrRows.map(r => [r.client, r.policy, r.carrier, r.lob, r.exp, r.premium, r.agent, r.outcome, r.workedBy, r.newCarrier, r.newPolicy, r.newPremium, r.change === '' ? '' : r.change.toFixed(2), r.date, r.notes]),
+                'renewal-report-' + document.getElementById('amsRrFrom').value + '.csv');
         }
 
         function amsRnwBuildAgentMenu(agents) {
@@ -4681,6 +4743,8 @@ If multiple PDFs are uploaded, output one JSON block per carrier statement.`;
                 notes:                opts.notes || '',
                 renewalOfPolicy:      src.policyNumber || '',
                 renewalSourceId:      src.id,
+                processedBy:          _amsRnwWho(),
+                processedAt:          new Date().toISOString(),
                 updatedAt:            Date.now()
             };
         }
@@ -5382,7 +5446,7 @@ If multiple PDFs are uploaded, output one JSON block per carrier statement.`;
         function _amsRnwFindRewrite(list, src, newEff) {
             const norm = s => String(s || '').replace(/[^a-z0-9]/gi, '').toUpperCase();
             const pol  = norm(src.policyNumber);
-            return list.find(e => (e.policyType || '').toLowerCase() === 'rewrite' &&
+            return list.find(e => /^(rewrite|renew a-?b)$/i.test(String(e.policyType || '').trim()) &&
                 e.effectiveDate === newEff &&
                 (pol ? norm(e.renewalOfPolicy) === pol : (e.customerName || '') === (src.customerName || ''))) || null;
         }
@@ -5483,7 +5547,7 @@ If multiple PDFs are uploaded, output one JSON block per carrier statement.`;
             }
 
             const entry = _amsRnwBuildEntry(src, {
-                policyType:    'Rewrite',
+                policyType:    'Renew A-B',
                 effectiveDate: eff,
                 term:          term,
                 company:       carrier,
