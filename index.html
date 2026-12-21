@@ -4929,6 +4929,16 @@ If multiple PDFs are uploaded, output one JSON block per carrier statement.`;
         // Binder Book reads, without clobbering entries only present in the cloud:
         // fetch current cloud array, union by id, write the merged array back.
         async function amsRnwPushToSupabase(entry) {
+            // Fast path: the server saves just this entry (no 13 MB round trip).
+            try {
+                if (window.UIBAuth && UIBAuth.ensureFresh) await UIBAuth.ensureFresh();
+                const r = await fetch(`${AMS_SB_URL}/rest/v1/rpc/uib_binder_upsert`, {
+                    method: 'POST', headers: Object.assign({}, AMS_SB_HEADERS, { 'Content-Type': 'application/json' }),
+                    body: JSON.stringify({ p_entry: entry })
+                });
+                if (r.ok) return true;
+                if (r.status !== 404) console.warn('uib_binder_upsert HTTP', r.status, await r.text().catch(() => ''));
+            } catch (e) { console.warn('uib_binder_upsert failed, using the full-book save', e); }
             try {
                 const res = await fetch(`${AMS_SB_URL}/rest/v1/app_store?select=value&key=eq.binderData`, { headers: AMS_SB_HEADERS });
                 // A FAILED read must never be treated as "the cloud is empty" —
