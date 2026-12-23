@@ -17,8 +17,9 @@
 /* bubbles: user = dark slate, assistant = white */
 :is(#claudeInlineMessages,#claudeAdminMessages,#claudeRenewalMessages,#amsRnwMessages,#commAiMessages) [style*="#D97757"],
 :is(#claudeInlineMessages,#claudeAdminMessages,#claudeRenewalMessages,#amsRnwMessages,#commAiMessages) [style*="#d97757"],
+:is(#claudeInlineMessages,#claudeAdminMessages,#claudeRenewalMessages,#amsRnwMessages,#commAiMessages)>[style*="rgb(217, 119, 87)"],   /* how browsers write #D97757 back when a script set it */
 #aiChatMessages .ai-msg.user{background:#0f172a!important;color:#fff!important;border-radius:12px 12px 2px 12px!important;border:none!important}
-:is(#claudeInlineMessages,#claudeAdminMessages,#claudeRenewalMessages,#amsRnwMessages,#commAiMessages)>div:not([style*="#D97757"]):not([style*="#d97757"]),
+:is(#claudeInlineMessages,#claudeAdminMessages,#claudeRenewalMessages,#amsRnwMessages,#commAiMessages)>div:not([style*="#D97757"]):not([style*="#d97757"]):not([style*="rgb(217, 119, 87)"]),
 #aiChatMessages .ai-msg.assistant{background:#fff!important;border:1px solid #e2e8f0!important;border-radius:12px 12px 12px 2px!important;color:#0f172a}
 /* inputs + buttons */
 :is(#claudeInlineSection,#claudeAdminSection,#claudeRenewalSection,#amsRnwAiCard,.uib-ai-card) textarea,#aiChatInput{

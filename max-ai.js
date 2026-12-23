@@ -67,16 +67,16 @@ For a business: put the business in companyName and the owner/contact person in 
           <div id="maxAiMsgs" style="flex:1;overflow-y:auto;padding:12px;background:#f8fafc;display:flex;flex-direction:column;gap:10px;font-size:13px;"></div>
           <div id="maxAiFiles" style="display:none;padding:6px 12px;background:#eef2ff;font-size:12px;color:#3730a3;"></div>
           <div id="maxAiDrop" style="padding:10px;border-top:1px solid #e2e8f0;display:flex;gap:8px;align-items:flex-end;">
-            <button type="button" onclick="document.getElementById('maxAiFile').click()" title="Attach screenshot or PDF" style="flex-shrink:0;width:40px;height:40px;border-radius:10px;border:1.5px solid #cbd5e1;background:#fff;cursor:pointer;font-size:18px;">📎</button>
+            <button type="button" onclick="document.getElementById('maxAiFile').click()" title="Attach screenshots or PDFs (several at once)" style="flex-shrink:0;width:40px;height:40px;border-radius:10px;border:1.5px solid #cbd5e1;background:#fff;cursor:pointer;font-size:18px;">📎</button>
             <input type="file" id="maxAiFile" accept="image/*,application/pdf" multiple style="display:none;">
-            <textarea id="maxAiInput" rows="2" placeholder="Drop a screenshot or PDF, or ask Max…" style="flex:1;border:1.5px solid #cbd5e1;border-radius:10px;padding:8px 10px;font-size:13px;font-family:inherit;resize:none;"></textarea>
+            <textarea id="maxAiInput" rows="2" placeholder="Drop or paste screenshots and PDFs, or ask Max…" style="flex:1;border:1.5px solid #cbd5e1;border-radius:10px;padding:8px 10px;font-size:13px;font-family:inherit;resize:none;"></textarea>
             <button type="button" id="maxAiSend" onclick="MaxAI.send()" style="flex-shrink:0;height:40px;padding:0 14px;border:none;border-radius:10px;background:#0f172a;color:#fff;font-weight:700;cursor:pointer;">Send</button>
           </div>`;
         (document.getElementById('tabMaxAi') || document.body).appendChild(p);
         document.getElementById('maxAiFile').addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
         document.getElementById('maxAiInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
         document.getElementById('maxAiInput').addEventListener('paste', e => {
-            const files = [...(e.clipboardData && e.clipboardData.files || [])];
+            const files = window.UIBAI && UIBAI.pastedFiles ? UIBAI.pastedFiles(e) : [...(e.clipboardData && e.clipboardData.files || [])];
             if (files.length) { e.preventDefault(); addFiles(files); }
         });
         p.addEventListener('dragover', e => { e.preventDefault(); e.stopPropagation(); });
@@ -143,14 +143,18 @@ For a business: put the business in companyName and the owner/contact person in 
                     const pdf64 = (await readAsDataURL(f)).split(',')[1];
                     pending.push({ name: f.name, images: r.images, text: r.text, pdf: pdf64 });
                 } else if (/^image\//.test(f.type)) {
-                    const du = await readAsDataURL(f);
-                    pending.push({ name: f.name || 'screenshot.png', images: [du.split(',')[1]], mime: (du.match(/^data:([^;]+)/) || [])[1] || 'image/png', text: '' });
+                    const img = await UIBAI.imageForAI(f);
+                    pending.push({ name: f.name || 'screenshot.png', images: [img.data], mime: img.media_type, text: '' });
                 } else { say('assistant', `I can read screenshots and PDFs — "${f.name}" isn't one.`); }
             } catch (e) { say('assistant', 'Could not read ' + f.name + ': ' + (e.message || e)); }
         }
+        showFiles();
+    }
+    function removeFile(i) { pending.splice(i, 1); showFiles(); }
+    function showFiles() {
         const fl = document.getElementById('maxAiFiles');
         fl.style.display = pending.length ? '' : 'none';
-        fl.innerHTML = pending.map(p => '📎 ' + esc(p.name)).join(' · ') + (pending.length ? ' <a href="#" onclick="MaxAI.clearFiles();return false;" style="margin-left:6px;">clear</a>' : '');
+        fl.innerHTML = pending.map((p, i) => `📎 ${esc(p.name)} <a href="#" onclick="MaxAI.removeFile(${i});return false;" title="Remove" style="text-decoration:none;font-weight:700;">✕</a>`).join(' · ') + (pending.length ? ' <a href="#" onclick="MaxAI.clearFiles();return false;" style="margin-left:6px;">clear</a>' : '');
     }
     function clearFiles() { pending = []; const fl = document.getElementById('maxAiFiles'); if (fl) fl.style.display = 'none'; }
 
@@ -159,7 +163,8 @@ For a business: put the business in companyName and the owner/contact person in 
     async function claudeAsk(system, text, files) {
         if (typeof aiCallAPI !== 'function') throw new Error('The Claude helper is not available on this page.');
         const content = [];
-        (files || []).forEach(f => {
+        (files || []).forEach((f, i) => {
+            if (files.length > 1) content.push({ type: 'text', text: `Attached file ${i + 1} of ${files.length}: ${f.name}` });
             if (f.pdf) content.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: f.pdf } });
             else f.images.forEach(b64 => content.push({ type: 'image', source: { type: 'base64', media_type: f.mime || 'image/png', data: b64 } }));
         });
@@ -202,11 +207,11 @@ For a business: put the business in companyName and the owner/contact person in 
         const files = pending; clearFiles(); input.value = '';
         say('user', (files.length ? files.map(f => '📎 ' + f.name).join('\n') + (text ? '\n' : '') : '') + text);
         busy = true; const sendBtn = document.getElementById('maxAiSend'); sendBtn.disabled = true;
-        const wait = say('assistant', files.length ? '🔎 Reading the document… (this can take up to a minute)' : '…');
+        const wait = say('assistant', files.length ? `🔎 Reading ${files.length > 1 ? 'the ' + files.length + ' files' : 'the document'}… (this can take up to a minute)` : '…');
         try {
             if (files.length) {
-                const pdfText = cfg().engine === 'ollama' ? files.map(f => f.text).filter(Boolean).join('\n') : '';
-                const userMsg = (text ? text + '\n\n' : '') + 'Extract the client and policy information from the attached document.' + (pdfText ? '\n\nText found in the PDF:\n' + pdfText : '');
+                const pdfText = cfg().engine === 'ollama' ? files.filter(f => f.text).map(f => files.length > 1 ? '--- ' + f.name + ' ---\n' + f.text : f.text).join('\n') : '';
+                const userMsg = (text ? text + '\n\n' : '') + (files.length > 1 ? 'Extract the client and policy information from all ' + files.length + ' attached files. Combine them into ONE JSON object: one contact, and every different policy once in "policies".' : 'Extract the client and policy information from the attached document.') + (pdfText ? '\n\nText found in the PDF:\n' + pdfText : '');
                 const out = await ask(SYSTEM, userMsg, files, true);
                 wait.remove();
                 let obj = null;
@@ -446,7 +451,7 @@ How you work:
         }).catch(() => say('assistant', `Can't reach Ollama at ${cfg().url}. Check it's running and OLLAMA_ORIGINS includes ${location.origin}.`));
     }
 
-    window.MaxAI = { toggle, mount, send, apply, settings, clearFiles, addFiles, runAction, teach, saveTeach };
+    window.MaxAI = { toggle, mount, send, apply, settings, clearFiles, removeFile, addFiles, runAction, teach, saveTeach };
     function boot() { setInterval(refreshSub, 3000); }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

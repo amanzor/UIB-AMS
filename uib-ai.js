@@ -192,6 +192,145 @@
     };
     window.__uibAiNext = _fetch;
 
+    // ── Attachments: shared by every AI chat ───────────────────
+    // What one message may carry. Base64 adds a third, and the AI refuses
+    // requests over 32 MB.
+    const MAX_ATTACH_BYTES = 18 * 1024 * 1024;
+    const MAX_IMAGE_SIDE = 1568;    // the AI shrinks anything larger anyway
+
+    // Screenshots pasted into a chat box, as files with names of their own
+    // (the browser calls every one "image.png"). Cells or text copied from
+    // Office also carry a picture; those paste as text, so this returns [].
+    let pasteCount = 0;
+    function pastedFiles(e) {
+        const cd = e.clipboardData;
+        const files = Array.from((cd && cd.files) || []);
+        if (!files.length || (cd.getData('text/plain') || '').trim()) return [];
+        return files.map(f => {
+            if (!/^image\.\w+$/i.test(f.name || 'image.png')) return f;
+            const ext = (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+            const d = new Date(), p = n => String(n).padStart(2, '0');
+            return new File([f], `Screenshot ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}.${p(d.getMinutes())} #${++pasteCount}.${ext}`, { type: f.type });
+        });
+    }
+
+    // A picture as the AI should get it: { media_type, data }. Phone photos are
+    // scaled down so several fit in one message; small ones go as they are.
+    async function imageForAI(file) {
+        let bmp;
+        try { bmp = await createImageBitmap(file); }
+        catch (e) { throw new Error('this picture format can\'t be opened here. Save it as JPG or PNG and try again.'); }
+        const scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(bmp.width, bmp.height));
+        let out = file;
+        if (scale < 1 || !/^image\/(png|jpeg)$/.test(file.type) || file.size > 3 * 1024 * 1024) {
+            const c = document.createElement('canvas');
+            c.width = Math.max(1, Math.round(bmp.width * scale)); c.height = Math.max(1, Math.round(bmp.height * scale));
+            const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+            g.drawImage(bmp, 0, 0, c.width, c.height);
+            out = await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('this picture could not be read.')), 'image/jpeg', 0.9));
+        }
+        bmp.close();
+        const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error('the file could not be read.')); r.readAsDataURL(out); });
+        return { media_type: out.type, data: url.split(',')[1] };
+    }
+
+    // Word, Excel and text files, as text. null for anything else.
+    const MAX_DOC_CHARS = 150000;
+    const scripts = {};
+    function loadScript(src) {
+        return scripts[src] || (scripts[src] = new Promise((res, rej) => {
+            const s = document.createElement('script'); s.src = src; s.onload = res;
+            s.onerror = () => { delete scripts[src]; rej(new Error('the file reader could not be loaded. Check your connection and try again.')); };
+            document.head.appendChild(s);
+        }));
+    }
+    async function documentText(file) {
+        const ext = (file.name.split('.').pop() || '').toLowerCase();
+        let text;
+        if (ext === 'docx') {
+            if (!window.mammoth) await loadScript('https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js');
+            try { text = (await window.mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() })).value; }
+            catch (e) { throw new Error('this Word file could not be read. Save it as PDF and try again.'); }
+        } else if (ext === 'xlsx' || ext === 'xls') {
+            if (!window.XLSX) await loadScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js');
+            try {
+                const wb = window.XLSX.read(await file.arrayBuffer(), { type: 'array' });
+                text = wb.SheetNames.map(n => `=== Sheet: ${n} ===\n` + window.XLSX.utils.sheet_to_csv(wb.Sheets[n], { blankrows: false })).join('\n');
+            } catch (e) { throw new Error('this Excel file could not be read. Save it again as .xlsx and try again.'); }
+        } else if (ext === 'doc') {
+            throw new Error('old Word files (.doc) can\'t be read. Save it as .docx or PDF and try again.');
+        } else if (/^(csv|tsv|txt|md|json|htm|html|eml)$/.test(ext) || /^text\//.test(file.type)) {
+            text = await file.text();
+        } else return null;
+        if (!text.replace(/=== Sheet: .* ===|[\s,]/g, '')) throw new Error('no text was found in this file.');
+        return { text: text.slice(0, MAX_DOC_CHARS), truncated: text.length > MAX_DOC_CHARS };
+    }
+
+    // ── Client records (amsClientData): shared by both apps' chats ──
+    const CLIENT_FIELDS = {
+        companyName: 'Company name', dba: 'DBA', fein: 'FEIN', entityType: 'Entity type', yearStarted: 'Year started', bizDesc: 'Nature of business',
+        firstName: 'First name', lastName: 'Last name', contactFirst: 'Contact first name', contactLast: 'Contact last name', contactTitle: 'Contact title',
+        dob: 'Date of birth', gender: 'Gender', marital: 'Marital status', ssn4: 'SSN (last 4)', phone1: 'Phone', phone2: 'Phone 2', email: 'Email',
+        prefContact: 'Preferred contact', address: 'Address', city: 'City', state: 'State', zip: 'ZIP',
+        dlNum: "Driver's license #", dlState: 'DL state', dlExp: 'DL expires', language: 'Language', referral: 'Referred by'
+    };
+    const CLIENT_CONTACT_SHAPE = `{ "companyName": "business name", "dba": "", "fein": "", "entityType": "", "yearStarted": "", "bizDesc": "nature of business", "contactFirst": "business owner or contact", "contactLast": "", "contactTitle": "", "firstName": "person only", "lastName": "person only", "dob": "YYYY-MM-DD", "gender": "Male|Female", "marital": "Single|Married|Divorced|Widowed", "ssn4": "last 4 of SSN only", "phone1": "", "phone2": "", "email": "", "prefContact": "", "address": "street address", "city": "", "state": "2-letter", "zip": "", "dlNum": "", "dlState": "2-letter", "dlExp": "YYYY-MM-DD", "language": "", "referral": "" }`;
+    const CLIENT_OTHER_RULE = '"otherInfo" holds EVERY other fact in the documents that has no field of its own (e.g. spouse, prior carrier, claims, mortgagee, coverages, limits, deductibles, property details, payment plan), as {"label": "", "value": ""}, so nothing is lost. Never put a full Social Security, bank account or card number anywhere: last 4 digits only.';
+
+    const clean = v => (v == null || typeof v === 'object') ? '' : String(v).trim();
+    // Last line of defence for the rule above, whatever the AI wrote.
+    const mask = s => clean(s).replace(/\b\d{3}-\d{2}-(\d{4})\b/g, '***-**-$1').replace(/\b(?:\d{4}[ -]?){3}\d{1,7}\b/g, n => '****' + n.replace(/\D/g, '').slice(-4));
+    const SECRET = /\bssn\b|social sec|\baccount\b|routing|credit card|debit card|card (number|no|#)/i;
+    const other = o => SECRET.test(o.label || '') ? mask(o.value).replace(/\d(?:[ -]?\d){7,}/g, n => '****' + n.replace(/\D/g, '').slice(-4)) : mask(o.value);
+
+    // Adds what was read to a client record. Blanks are filled; a value already
+    // on file is never replaced, only reported. The rest goes into one note.
+    // c: { contact, drivers, vehicles, policies, otherInfo }
+    function fillClient(rec, c, by, files) {
+        const filled = [], different = [];
+        const ct = c.contact || {};
+        Object.keys(CLIENT_FIELDS).forEach(f => {
+            let v = clean(ct[f]);
+            if (f === 'ssn4') v = v.replace(/\D/g, '').slice(-4);
+            if (!v) return;
+            if (!clean(rec[f])) { rec[f] = v; filled.push([CLIENT_FIELDS[f], v]); }
+            else if (clean(rec[f]).toLowerCase() !== v.toLowerCase()) different.push([CLIENT_FIELDS[f], clean(rec[f]), v]);
+        });
+        const lines = [];
+        const list = a => Array.isArray(a) ? a.filter(x => x && typeof x === 'object') : [];
+        list(c.drivers).forEach(d => lines.push('Driver: ' + [mask([d.firstName, d.lastName].filter(Boolean).join(' ')), d.dob && 'born ' + clean(d.dob), d.dl && 'license ' + clean(d.dl)].filter(Boolean).join(', ')));
+        list(c.vehicles).forEach(v => lines.push('Vehicle: ' + [[v.year, v.make, v.model].filter(Boolean).join(' '), v.vin && 'VIN ' + clean(v.vin)].filter(Boolean).join(', ')));
+        list(c.policies).forEach(p => lines.push('Policy: ' + [p.company, p.lineOfBusiness, p.policyNumber && '#' + p.policyNumber, p.effectiveDate && 'effective ' + p.effectiveDate, p.expirationDate && 'expires ' + p.expirationDate, p.totalPremium && 'premium $' + p.totalPremium].map(clean).filter(Boolean).join(', ')));
+        different.forEach(([label, , v]) => lines.push(`${label} in the document is different: ${v}`));
+        list(c.otherInfo).forEach(o => { if (clean(o.value)) lines.push(`${mask(o.label) || 'Other'}: ${other(o)}`); });
+        const now = new Date();
+        if (lines.length) {
+            const text = `Read by Max AI${files && files.length ? ' from ' + files.join(', ') : ''}:\n` + lines.join('\n');
+            const notes = Array.isArray(rec.notes) ? rec.notes : [];
+            if (!notes.some(n => n && n.text === text)) {
+                rec.notes = notes.concat({ text, author: by || 'Max AI', date: now.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) });
+            }
+        }
+        rec.updatedAt = now.toISOString();
+        return { filled, different, lines };
+    }
+
+    // Chats resend the whole conversation every time. Keep the newest
+    // attachments and replace the ones that no longer fit with a note.
+    function trimAttachments(messages) {
+        let room = MAX_ATTACH_BYTES * 4 / 3;
+        for (let i = messages.length - 1; i >= 0; i--) {
+            const m = messages[i];
+            if (!Array.isArray(m.content)) continue;
+            const size = m.content.reduce((n, b) => n + ((b.source && b.source.data) || '').length, 0);
+            if (!size) continue;
+            if (size <= room || i === messages.length - 1) { room -= size; continue; }
+            room = 0;
+            m.content = m.content.map(b => b.source ? { type: 'text', text: '[attached earlier, no longer available; ask the user to attach it again if you need it]' } : b);
+        }
+        return messages;
+    }
+
     // ── Settings helpers for the admin screen ──────────────────
     async function testOllama(url) {
         const base = String(url || DEFAULTS.url).replace(/\/+$/, '');
@@ -217,5 +356,7 @@
         agency = Object.assign({}, DEFAULTS, v); agencyAt = Date.now();
     }
     function saveDevice(v) { try { if (v) localStorage.setItem('uibAiDevice', JSON.stringify(v)); else localStorage.removeItem('uibAiDevice'); } catch (e) {} }
-    window.UIBAI = { settings, agencyCfg, deviceCfg, saveAgency, saveDevice, testOllama, testOffice, DEFAULTS };
+    window.UIBAI = { settings, agencyCfg, deviceCfg, saveAgency, saveDevice, testOllama, testOffice, DEFAULTS,
+        pastedFiles, imageForAI, documentText, trimAttachments, MAX_ATTACH_BYTES,
+        CLIENT_FIELDS, CLIENT_CONTACT_SHAPE, CLIENT_OTHER_RULE, fillClient };
 })();

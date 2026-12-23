@@ -10,7 +10,7 @@
     <script src="uib-perms.js?v=20261113m"></script>
     <script src="uib-mfa.js?v=20261013e"></script>
     <script src="uib-audit.js?v=20261013j"></script>
-    <script src="uib-ai.js?v=20261222a"></script>
+    <script src="uib-ai.js?v=20261223b"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="mobile-web-app-capable" content="yes">
@@ -700,7 +700,7 @@
         h3 svg.lucide { width: 17px; height: 17px; vertical-align: -0.22em; }
     </style>
     <link rel="stylesheet" href="uib-theme.css?v=20261003a">
-    <link rel="stylesheet" href="uib-ai-theme.css?v=20261113b">
+    <link rel="stylesheet" href="uib-ai-theme.css?v=20261223b">
 </head>
 <body>
 
@@ -2602,10 +2602,10 @@
         <div id="aiFilePreview"></div>
         <div class="ai-chat-inputbar">
             <input type="file" id="aiFileInput" multiple style="display:none"
-                accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.csv,.xlsx,.xls,.txt,.json,.htm,.html,.eml,.md,.tsv"
+                accept=".pdf,.docx,.png,.jpg,.jpeg,.gif,.webp,.csv,.xlsx,.xls,.txt,.json,.htm,.html,.eml,.md,.tsv"
                 onchange="aiHandleFileInput(event)">
             <button class="btn-secondary btn-icon" onclick="document.getElementById('aiFileInput').click()" title="Attach documents">📎</button>
-            <textarea id="aiChatInput" rows="1" placeholder="Ask anything, or attach a document…"
+            <textarea id="aiChatInput" rows="1" placeholder="Ask anything, or attach documents and screenshots…" onpaste="aiHandlePaste(event)"
                 onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();aiSendMessage();}"></textarea>
             <button class="btn-primary" id="aiSendBtn" onclick="aiSendMessage()">Send</button>
         </div>
@@ -2614,7 +2614,7 @@
     <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-    <script src="ams.js?v=20261207c"></script>
+    <script src="ams.js?v=20261223b"></script>
     <script src="acord25-map.js?v=20261027a"></script>
     <script src="certificates.js?v=20261030b"></script>
     <script src="additional-interests.js?v=20261030b"></script>
@@ -9193,7 +9193,7 @@ IMPORTANT:
     </script>
 <script src="https://cdn.jsdelivr.net/npm/motion@12/dist/motion.js"></script>
 <script src="uib-motion.js?v=20261002a"></script>
-<script src="max-ai.js?v=20261222a"></script>
+<script src="max-ai.js?v=20261223b"></script>
 <script src="uib-comm-match.js?v=20261217a"></script>
 <script src="uib-drop.js?v=20261104a"></script>
 </body>
