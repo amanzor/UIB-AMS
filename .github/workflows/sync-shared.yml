@@ -32,6 +32,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: amanzor/uib-binderbook
+          # The Binder Book is private. This is a GitHub token that can only
+          # read that one repository (Settings > Secrets and variables > Actions).
+          token: ${{ secrets.BINDERBOOK_READ_TOKEN }}
+          persist-credentials: false
           path: .binderbook
           ref: master
 
