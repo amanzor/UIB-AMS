@@ -84,11 +84,18 @@ For a business: put the business in companyName and the owner/contact person in 
         say('assistant', 'Hi! I\'m your CSR assistant for this client. Drop a **screenshot or PDF** (dec page, renewal offer, cancellation notice) or just tell me what to do — e.g. **"renew the Progressive auto, same policy #, new premium $1,240"**, **"cancel the home policy effective 12/31, insured request"** or **"update her phone to 305-555-1234"**. I open the normal form pre-filled; nothing is saved until you press **Save / Apply**.');
         refreshSub();
     }
+    // Max's "Claude" setting follows the agency's AI Engine (uib-ai.js), which
+    // may be answering from the office AI server instead.
+    let agencyEngine = 'Claude';
+    async function readAgencyEngine() {
+        if (!window.UIBAI) return;
+        try { const s = await UIBAI.settings(); agencyEngine = s.engine === 'office' ? 'Office AI' : s.engine === 'ollama' ? 'Ollama' : 'Claude'; refreshSub(); } catch (e) {}
+    }
     function refreshSub() {
         const s = document.getElementById('maxAiSub'); if (!s) return;
         const c = cfg();
         const client = activeClientName();
-        s.textContent = `${c.engine === 'ollama' ? 'Qwen (' + c.model + ')' : 'Claude'} · ${client ? 'Client: ' + client : 'No client open'}`;
+        s.textContent = `${c.engine === 'ollama' ? 'Qwen (' + c.model + ')' : agencyEngine} · ${client ? 'Client: ' + client : 'No client open'}`;
     }
     function toggle() { if (typeof amsShowTab === 'function') amsShowTab('maxAi'); }
     // Place the chat box inside the client page's Max AI tab.
@@ -96,7 +103,7 @@ For a business: put the business in companyName and the owner/contact person in 
         build();
         const host = document.getElementById(hostId), p = document.getElementById('maxAiPanel');
         if (host && p && p.parentElement !== host) host.appendChild(p);
-        refreshSub();
+        refreshSub(); readAgencyEngine();
         setTimeout(() => document.getElementById('maxAiInput')?.focus(), 50);
     }
     function say(who, html, raw) {
@@ -425,9 +432,9 @@ How you work:
 
     function settings() {
         const c = cfg();
-        const eng = prompt('Which AI should Max use?\n\n1 = Claude (works for everyone, anywhere)\n2 = Qwen on Ollama (only on computers running Ollama)', c.engine === 'ollama' ? '2' : '1');
+        const eng = prompt('Which AI should Max use?\n\n1 = The agency setting (Claude or the office AI, set in the Binder Book under AI Engine)\n2 = Qwen on Ollama (only on computers running Ollama)', c.engine === 'ollama' ? '2' : '1');
         if (eng === null) return;
-        if (String(eng).trim() !== '2') { saveCfg(Object.assign({}, c, { engine: 'claude' })); refreshSub(); say('assistant', 'Using Claude ✓'); return; }
+        if (String(eng).trim() !== '2') { saveCfg(Object.assign({}, c, { engine: 'claude' })); refreshSub(); readAgencyEngine(); say('assistant', 'Using the agency setting ✓'); return; }
         c.engine = 'ollama';
         const url = prompt('Ollama address (on this computer it is usually http://localhost:11434):', c.url); if (url === null) return;
         const model = prompt('Model name (must be pulled in Ollama, e.g. qwen3.5:4b):', c.model); if (model === null) return;
